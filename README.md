@@ -132,9 +132,8 @@ Key is `threadId-FU<stage>`. Status is `Sent` or `Failed`.
 .
 ├── README.md
 ├── .gitignore
-├── docs/                 # screenshots (add your own)
 └── workflows/
-    └── Follow-up_Agent_v3.json
+    └── Email Follow-up.json
 ```
 
 ## Design choices
