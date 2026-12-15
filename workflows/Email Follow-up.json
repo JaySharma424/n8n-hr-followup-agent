@@ -1,0 +1,565 @@
+{
+  "name": "Email Follow-up",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 11
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        992,
+        -48
+      ],
+      "id": "3d574850-c616-4354-95ba-6f2c32df017e",
+      "name": "Daily Trigger (11 AM IST)1"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "simple": false,
+        "filters": {
+          "q": "newer_than:30d -in:drafts -category:promotions -category:social -label:FU2-Drafted"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1216,
+        -48
+      ],
+      "id": "c9ecbb56-0314-474e-8cbf-382b341bdaf2",
+      "name": "Fetch Recent Gmail Threads1",
+      "webhookId": "2c9abbd4-9c20-48e3-8b72-2d28f6df1f4e",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "8QCHEdBD9tBxupuh",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const ME = 'dhananjayraj8210@gmail.com';\nconst SKIP_TO = [ME, 'dhananjay.report@gmail.com'];\nconst FU1_ID = 'Label_3870968107223596988';\nconst FU2_ID = 'Label_4262570530097931480';\n\nconst IST = 5.5 * 3600 * 1000, DAY = 86400000;\nconst addr = f => (f?.value?.[0]?.address || '').toLowerCase();\nconst flat = s => (s || '').replace(/\\s+/g, ' ').trim();\nconst istHour = ms => new Date(ms + IST).getUTCHours();\nconst istDayStart = ms => { const t = new Date(ms + IST); return Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()); };\nconst rollWeekend = d => { while ([0, 6].includes(new Date(d).getUTCDay())) d += DAY; return d; };\n\nconst isApplication = m =>\n  /application|applying|referral|\\bcv\\b|resume/i.test(m.subject || '') ||\n  /\\b(resume|cv|referral|refer me)\\b/i.test(flat(m.text));\n\nconst threads = {};\nfor (const { json: m } of $input.all()) (threads[m.threadId] ||= []).push(m);\n\nconst now = Date.now() + IST;\nconst out = [];\n\nfor (const msgs of Object.values(threads)) {\n  msgs.sort((a, b) => new Date(a.date) - new Date(b.date));\n  const mine = msgs.filter(m => addr(m.from) === ME);\n  const replied = msgs.some(m => addr(m.from) !== ME);\n  if (!mine.length || replied) continue;\n\n  const first = mine[0];\n  const recipients = (first.to?.value || []).map(v => v.address.toLowerCase());\n  if (!recipients.length || recipients.some(r => SKIP_TO.includes(r))) continue;\n  if (!isApplication(first)) continue;\n\n  const labels = msgs.flatMap(m => m.labelIds || []);\n  const sent = m => new Date(m.date).getTime();\n  let stage = 0, due, labelId;\n\n  if (mine.length === 1 && !labels.includes(FU1_ID)) {\n    const t = sent(first);\n    due = rollWeekend(istDayStart(t) + (istHour(t) >= 17 ? 2 : 1) * DAY);\n    stage = 1; labelId = FU1_ID;\n  } else if (mine.length === 2 && !labels.includes(FU2_ID)) {\n    due = rollWeekend(istDayStart(sent(mine[1])) + 2 * DAY);\n    stage = 2; labelId = FU2_ID;\n  }\n  if (!stage || now < due) continue;\n\n  const body = (first.text || '').replace(/\\r/g, '').trim().slice(0, 3000);\n  const text = flat(first.text);\n  const subj = (first.subject || '').replace(/^(re:\\s*)+/i, '');\n  const greet = (text.match(/^(?:Dear|Hi|Hello)\\s+([^,]+),/i) || [])[1] || 'Hiring Team';\n  const role = subj.replace(/^application for\\s+/i, '')\n    .split(/\\s+\\|\\s+|\\s+[–-]\\s+Dhananjay/i)[0]\n    .replace(/\\s+(role|position)$/i, '').trim();\n  const company = (text.match(/\\b(?:position|role) (?:at|with) (.+?)(?=,| in | and |\\. |\\.$)/i) || [])[1] || 'your organization';\n\n  // what was the original email asking for?\n  const emailType = /\\breferral\\b|\\brefer me\\b|\\brefer my\\b/i.test(subj + ' ' + text)\n    ? 'referral' : 'resume_consideration';\n\n  const sentOn = new Date(sent(first)).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });\n  const at = company === 'your organization' ? '' : ` at ${company}`;\n  const greetLine = (stage === 1 ? 'Dear ' : 'Hi ') + greet + ',';\n  const isRef = emailType === 'referral';\n\n  const structure = stage === 1\n    ? `Write exactly 4 short paragraphs, separated by one blank line:\n1. A friendly opening (\"I hope you're doing well.\") and a statement that you are following up on ${isRef ? 'your referral request' : 'your application'} for the ${role} position${at}, sent on ${sentOn}.\n2. Start with \"Since applying,\" and tie your background to the role by naming 2-3 specific skills, tools or projects that appear in your original email.\n3. A polite ask: ${isRef ? 'whether they could refer you or point you to the right person or team' : 'whether they have had a chance to review your resume and if there is any update on next steps'}. Offer to share more information or schedule a short call.\n4. One closing line thanking them for their time and consideration.`\n    : `Write exactly 2 short paragraphs, separated by one blank line:\n1. A friendly opening (\"I hope you're doing well!\") and that you are touching base about your ${role} application${at}, sent on ${sentOn}.\n2. One or two sentences saying you are still excited about contributing${at} and asking if there are any updates. End with \"Looking forward to your response!\"`;\n\n  const prompt = `Write the body of a follow-up email to a recruiter.\n\n${structure}\n\nRules:\n- Start with exactly this line, then a blank line: ${greetLine}\n- Base the content only on the original email below. Reuse its role, location and the real skills, projects and metrics it mentions. Do not invent anything.\n- Plain text only. No markdown, no bullets, no bold, no subject line, no sign-off or signature (it is added automatically).\n- Each paragraph has at most 3 sentences. Polite, confident, not pushy. Do not copy long sentences from the original.\n\nOriginal email (sent ${sentOn}, subject: \"${subj}\"):\n\"\"\"\n${body}\n\"\"\"`;\n\n  out.push({ json: {\n    threadId: first.threadId,\n    rfcMessageId: mine[mine.length - 1].messageId,\n    to: recipients.join(','),\n    subject: subj,\n    draftSubject: 'Re: ' + subj,\n    stage, labelId, emailType, role, company, prompt\n  }});\n}\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -48
+      ],
+      "id": "91b65da7-2221-41d2-8fe5-ce28d142cd16",
+      "name": "Select Due Follow-ups1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  model: \"nvidia/nemotron-3-ultra-550b-a55b\",\n  temperature: 0.4,\n  max_tokens: 2000,\n  messages: [\n    { role: \"system\", content: \"detailed thinking off\" },\n    { role: \"user\", content: $json.prompt }\n  ]\n} }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1664,
+        -48
+      ],
+      "id": "e3c8163c-c577-4fcb-babe-9642d1b38d4e",
+      "name": "Draft Follow-up via NVIDIA LLM1",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Z5nwwqt67XspLvna",
+          "name": "Header Auth account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const SIGNATURE = `Dhananjay Kumar Sharma\nMob No :- 7366825701\nLinkedIn :- https://www.linkedin.com/in/dhananjaykrsharma\nGithub :- https://github.com/JaySharma424`;\n\nconst src = $('Select Due Follow-ups1').all();\nconst followups = [];\nlet failed = 0;\n\n$input.all().forEach((it, i) => {\n  const base = src[i].json;\n  let body = it.json.choices?.[0]?.message?.content;\n  if (!body) { failed++; return; }\n  body = body.replace(/```[a-z]*\\n?|```/g, '').replace(/^subject:.*\\n+/i, '').trim();\n  body = body.replace(/\\r/g, '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n');\n  const gm = body.match(/^((?:Dear|Hi)[^\\n,]*,)\\s*([\\s\\S]*)$/i);\n  if (gm) {\n    let rest = gm[2].trim();\n    if (!/\\n\\s*\\n/.test(rest)) { // model returned one block -> split into paragraphs\n      const s = rest.match(/[^.!?]+[.!?]+(\\s|$)/g) || [rest];\n      const paras = [];\n      for (let k = 0; k < s.length; k += 2) paras.push(s.slice(k, k + 2).join('').trim());\n      rest = paras.join('\\n\\n');\n    }\n    body = `${gm[1]}\\n\\n${rest}`;\n  }\n  followups.push({ ...base, body, message: `${body}\\n\\nBest regards,\\n${SIGNATURE}` });\n});\n\nif (!followups.length) {\n  if (failed) throw new Error('No follow-ups generated. First NVIDIA response: ' + JSON.stringify($input.first().json).slice(0, 300));\n  return [];\n}\n\nconst digest = followups.map((f, n) =>\n`#${n + 1}  ${f.company} | ${f.role}\nTo: ${f.to}\nType: ${f.emailType} | Follow-up ${f.stage}\n\n${f.body}`).join('\\n\\n==========\\n\\n')\n  + (failed ? `\\n\\n(${failed} follow-up(s) failed to generate and were skipped.)` : '');\n\nreturn [{ json: { followups, count: followups.length, digest } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        -48
+      ],
+      "id": "66c470fc-e91b-4bb5-9b03-fb080a48b234",
+      "name": "Format Follow-ups & Build Digest1"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "sendTo": "dhananjay.report@gmail.com",
+        "subject": "=Approve {{ $json.count }} follow-up emails",
+        "message": "={{ $json.digest }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "resumeAmount": 23
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2112,
+        -48
+      ],
+      "id": "42633fb6-0bfd-4de7-a1bd-2152b660978d",
+      "name": "Request Email Approval1",
+      "webhookId": "a84d6d76-12ad-4c02-a755-e56896be0e80",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "8QCHEdBD9tBxupuh",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c4ef10fc-c1d8-46b5-9194-da0ea8e6b2f1",
+              "leftValue": "={{ Boolean($json.data?.approved) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2336,
+        -48
+      ],
+      "id": "da0cd5fe-5fa4-42a9-bde5-1d9977b0f8ae",
+      "name": "Check Approval Decision1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const followups = $('Format Follow-ups & Build Digest1').first().json.followups;\nconst b64url = s => Buffer.from(s, 'utf8').toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\n\nreturn followups.map(f => {\n  const subject = `=?UTF-8?B?${Buffer.from(f.draftSubject, 'utf8').toString('base64')}?=`;\n  const bodyB64 = Buffer.from(f.message, 'utf8').toString('base64').replace(/(.{76})/g, '$1\\r\\n');\n  const mime = [\n    `To: ${f.to}`,\n    `Subject: ${subject}`,\n    `In-Reply-To: ${f.rfcMessageId}`,\n    `References: ${f.rfcMessageId}`,\n    'MIME-Version: 1.0',\n    'Content-Type: text/plain; charset=\"UTF-8\"',\n    'Content-Transfer-Encoding: base64',\n    '',\n    bodyB64\n  ].join('\\r\\n');\n  return { json: { ...f, raw: b64url(mime) } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2560,
+        -48
+      ],
+      "id": "e0e0b1ce-083f-41b2-8c04-ad8bbd045eb7",
+      "name": "Build Raw MIME Reply1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { raw: $json.raw, threadId: $json.threadId } }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2784,
+        -48
+      ],
+      "id": "bf36d6b2-5ca2-477b-ba4d-76e5f36e7233",
+      "name": "Send Threaded Follow-up1",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "8QCHEdBD9tBxupuh",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "thread",
+        "operation": "addLabels",
+        "threadId": "={{ $('Build Raw MIME Reply1').item.json.threadId }}",
+        "labelIds": "={{ [$('Build Raw MIME Reply1').item.json.labelId] }}"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3008,
+        -48
+      ],
+      "id": "eb25f4db-eb51-481d-8478-63eadaf466c4",
+      "name": "Apply Follow-up Label1",
+      "webhookId": "fae364b5-40db-4d41-9acc-2e807abf6d5f",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "8QCHEdBD9tBxupuh",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const b = $('Build Raw MIME Reply1').item.json;\nreturn { json: {\n  'Key': `${b.threadId}-FU${b.stage}`,\n  'Sent On': $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd HH:mm'),\n  'Company': b.company, 'Role': b.role, 'To': b.to,\n  'Email Type': b.emailType, 'Follow-up #': b.stage,\n  'Thread ID': b.threadId, 'Original Subject': b.subject,\n  'Follow-up Text': b.message, 'Status': 'Sent'\n} };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        -48
+      ],
+      "id": "11ed5dbb-58be-476b-bf3e-d85ed0ce5dc2",
+      "name": "Format Sheet Log Row1"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1JXYU7DkuIqn5aTo_dLCJtgkKH4-1barVntI-WtHoj2M",
+          "mode": "list",
+          "cachedResultName": "Log to Google Sheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1JXYU7DkuIqn5aTo_dLCJtgkKH4-1barVntI-WtHoj2M/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "Key": "={{ $('Build Raw MIME Reply1').item.json.threadId }}-FU{{ $('Build Raw MIME Reply1').item.json.stage }}",
+            "Sent On": "={{ $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd HH:mm') }}",
+            "Company": "={{ $('Build Raw MIME Reply1').item.json.company }}",
+            "Role": "={{ $('Build Raw MIME Reply1').item.json.role }}",
+            "To": "={{ $('Build Raw MIME Reply1').item.json.to }}",
+            "Email Type": "={{ $('Build Raw MIME Reply1').item.json.emailType }}",
+            "Follow-up #": "={{ $('Build Raw MIME Reply1').item.json.stage }}",
+            "Thread ID": "={{ $('Build Raw MIME Reply1').item.json.threadId }}",
+            "Original Subject": "={{ $('Build Raw MIME Reply1').item.json.subject }}",
+            "Follow-up Text": "={{ $('Build Raw MIME Reply1').item.json.message }}",
+            "Status": "Sent"
+          },
+          "matchingColumns": [
+            "Key"
+          ],
+          "schema": [
+            {
+              "id": "Key",
+              "displayName": "Key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Sent On",
+              "displayName": "Sent On",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Role",
+              "displayName": "Role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "To",
+              "displayName": "To",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email Type",
+              "displayName": "Email Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Follow-up #",
+              "displayName": "Follow-up #",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Thread ID",
+              "displayName": "Thread ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Original Subject",
+              "displayName": "Original Subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Follow-up Text",
+              "displayName": "Follow-up Text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3456,
+        -48
+      ],
+      "id": "a36d8d96-2ea1-41d7-9181-cea4f81a2fda",
+      "name": "Log Follow-up to Google Sheets1",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "U9YzBRy0kqZfttvk",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Daily Trigger (11 AM IST)1": {
+      "main": [
+        [
+          {
+            "node": "Fetch Recent Gmail Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Recent Gmail Threads1": {
+      "main": [
+        [
+          {
+            "node": "Select Due Follow-ups1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Due Follow-ups1": {
+      "main": [
+        [
+          {
+            "node": "Draft Follow-up via NVIDIA LLM1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Follow-up via NVIDIA LLM1": {
+      "main": [
+        [
+          {
+            "node": "Format Follow-ups & Build Digest1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Follow-ups & Build Digest1": {
+      "main": [
+        [
+          {
+            "node": "Request Email Approval1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Email Approval1": {
+      "main": [
+        [
+          {
+            "node": "Check Approval Decision1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Approval Decision1": {
+      "main": [
+        [
+          {
+            "node": "Build Raw MIME Reply1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Raw MIME Reply1": {
+      "main": [
+        [
+          {
+            "node": "Send Threaded Follow-up1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Threaded Follow-up1": {
+      "main": [
+        [
+          {
+            "node": "Apply Follow-up Label1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Follow-up Label1": {
+      "main": [
+        [
+          {
+            "node": "Format Sheet Log Row1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Sheet Log Row1": {
+      "main": [
+        [
+          {
+            "node": "Log Follow-up to Google Sheets1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "cb60f84e-3255-449e-af3c-c6ab86ae9664",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0262d9888fee2b76d5d931fd3faaf2a516f22b956794a0c402e842544f9b0731"
+  },
+  "nodeGroups": [],
+  "id": "Y5CV0yQgWiIg7RRU",
+  "tags": []
+}
